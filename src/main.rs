@@ -82,8 +82,24 @@ fn align_column_types(sql: &str) -> String {
 
     for line in &lines {
         let trimmed = line.trim_start();
-        // We only align columns inside the table definition (indented lines)
-        if line.starts_with("    ") && !trimmed.starts_with("--") && !trimmed.starts_with(')') {
+        let indent = line.len() - trimmed.len();
+        let first_word = trimmed
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let is_table_constraint = matches!(
+            first_word.as_str(),
+            "check" | "constraint" | "foreign" | "primary" | "unique"
+        );
+
+        // Only align columns at the first indentation level. Nested expressions in
+        // table constraints should retain the indentation produced by sqlformat.
+        if indent == 4
+            && !trimmed.starts_with("--")
+            && !trimmed.starts_with(')')
+            && !is_table_constraint
+        {
             let code_part = line.split("--").next().unwrap_or("");
             let parts: Vec<&str> = code_part.split_whitespace().collect();
             if parts.len() >= 2 {
@@ -190,6 +206,41 @@ mod tests {
     use super::*;
     use rusqlite::Connection;
     use std::fs;
+
+    #[test]
+    fn preserves_check_constraint_indentation() {
+        let sql = "CREATE TABLE metrics (
+            pipeline_id INTEGER,
+            transform_position INTEGER,
+            CHECK (
+                (
+                    pipeline_id IS NULL
+                    AND transform_position IS NULL
+                )
+                OR (
+                    pipeline_id IS NOT NULL
+                    AND transform_position IS NOT NULL
+                    AND transform_position >= 0
+                )
+            )
+        )";
+
+        let formatted = format_statement(sql);
+
+        assert!(formatted.contains(
+            r#"    check (
+        (
+            pipeline_id is null
+            and transform_position is null
+        )
+        or (
+            pipeline_id is not null
+            and transform_position is not null
+            and transform_position >= 0
+        )
+    )"#
+        ));
+    }
 
     #[test]
     fn test_schema_formatting() -> Result<(), Box<dyn std::error::Error>> {
